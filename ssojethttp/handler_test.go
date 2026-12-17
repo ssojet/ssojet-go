@@ -158,7 +158,7 @@ func (a *app) login(b *browser, returnTo string) *http.Response {
 	a.t.Helper()
 	u := a.server.URL + "/auth/login"
 	if returnTo != "" {
-		u += "?return_to=" + url.QueryEscape(returnTo)
+		u += "?returnTo=" + url.QueryEscape(returnTo)
 	}
 	resp := b.get(u)
 	if resp.StatusCode != http.StatusFound {
@@ -180,7 +180,7 @@ func TestLoginFlowEndToEnd(t *testing.T) {
 
 	// An anonymous browser navigation is sent to login, keeping its target.
 	resp := b.get(a.server.URL+"/protected?x=1", "Accept", "text/html")
-	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/auth/login?return_to=%2Fprotected%3Fx%3D1" {
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/auth/login?returnTo=%2Fprotected%3Fx%3D1" {
 		t.Fatalf("protected: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
@@ -257,7 +257,7 @@ func TestOpenRedirectRejected(t *testing.T) {
 			a := newApp(t)
 			resp := a.login(newBrowser(t), target)
 			if loc := resp.Header.Get("Location"); loc != "/" {
-				t.Fatalf("return_to %q redirected to %q", target, loc)
+				t.Fatalf("returnTo %q redirected to %q", target, loc)
 			}
 		})
 	}
@@ -451,7 +451,7 @@ func TestLogout(t *testing.T) {
 		})
 	}
 
-	resp := b.postForm(logout, url.Values{CSRFFormField: {s.CSRFToken}, "return_to": {"//evil.example.com"}},
+	resp := b.postForm(logout, url.Values{CSRFFormField: {s.CSRFToken}, "returnTo": {"//evil.example.com"}},
 		"Origin", a.server.URL, "Sec-Fetch-Site", "same-origin")
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("logout: %d %s", resp.StatusCode, resp.Header.Get("Location"))
@@ -485,7 +485,7 @@ func TestLogoutWithHeaderTokenAndIdP(t *testing.T) {
 
 func TestLogoutWithoutSession(t *testing.T) {
 	a := newApp(t)
-	resp := newBrowser(t).postForm(a.server.URL+"/auth/logout", url.Values{"return_to": {"/bye"}})
+	resp := newBrowser(t).postForm(a.server.URL+"/auth/logout", url.Values{"returnTo": {"/bye"}})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/bye" {
 		t.Fatalf("got %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -693,5 +693,95 @@ func TestSessionPayloadHasNoPlaintextTokens(t *testing.T) {
 	js, _ := json.Marshal(s.Claims)
 	if !strings.Contains(string(js), a.provider.Subject) {
 		t.Fatal("claims lost")
+	}
+}
+
+// loginRedirect requests the login route with query and returns the
+// authorization URL it redirects to.
+func loginRedirect(t *testing.T, a *app, query string, opts ...ssojet.AuthOption) *url.URL {
+	t.Helper()
+	srv := httptest.NewServer(a.handler.Login(opts...))
+	t.Cleanup(srv.Close)
+	resp := newBrowser(t).get(srv.URL + "/auth/login?" + query)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("login: %d", resp.StatusCode)
+	}
+	u, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+func TestLoginForwardsAllowedParams(t *testing.T) {
+	a := newApp(t)
+	values := map[string]string{
+		"connection_id": "conn_123", "connection": "okta", "organization": "org_456",
+		"login_hint": "jane@example.com", "prompt": "login",
+	}
+	for _, name := range ForwardedLoginParams {
+		t.Run(name, func(t *testing.T) {
+			q := loginRedirect(t, a, name+"="+url.QueryEscape(values[name])).Query()
+			if q.Get(name) != values[name] {
+				t.Fatalf("%s = %q, want %q", name, q.Get(name), values[name])
+			}
+		})
+	}
+	all := url.Values{}
+	for k, v := range values {
+		all.Set(k, v)
+	}
+	q := loginRedirect(t, a, all.Encode()).Query()
+	for k, v := range values {
+		if q.Get(k) != v {
+			t.Errorf("together: %s = %q, want %q", k, q.Get(k), v)
+		}
+	}
+}
+
+func TestLoginDropsUnknownAndReservedParams(t *testing.T) {
+	a := newApp(t)
+	q := loginRedirect(t, a, "foo=bar&acr_values=x&returnTo=%2Fx&state=forged&redirect_uri="+
+		url.QueryEscape("https://evil.example.com/cb")+"&client_id=other&login_hint=").Query()
+	for _, k := range []string{"foo", "acr_values", "returnTo", "login_hint"} {
+		if q.Has(k) {
+			t.Errorf("%s forwarded: %q", k, q.Get(k))
+		}
+	}
+	if q.Get("state") == "forged" || q.Get("client_id") != a.provider.ClientID ||
+		q.Get("redirect_uri") != a.server.URL+"/auth/callback" {
+		t.Fatalf("reserved parameter overridden: %v", q)
+	}
+}
+
+func TestLoginEncodesForwardedValues(t *testing.T) {
+	a := newApp(t)
+	hint := "a+b&prompt=none @example.com"
+	u := loginRedirect(t, a, "login_hint="+url.QueryEscape(hint))
+	if got := u.Query().Get("login_hint"); got != hint {
+		t.Fatalf("login_hint = %q, want %q", got, hint)
+	}
+	if u.Query().Has("prompt") {
+		t.Fatalf("injected prompt: %s", u.RawQuery)
+	}
+}
+
+func TestLoginQueryParamOverridesOption(t *testing.T) {
+	a := newApp(t)
+	q := loginRedirect(t, a, "prompt=login", ssojet.WithPrompt("consent"), ssojet.WithParam("organization", "acme")).Query()
+	if q.Get("prompt") != "login" || q.Get("organization") != "acme" {
+		t.Fatalf("got prompt=%q organization=%q", q.Get("prompt"), q.Get("organization"))
+	}
+}
+
+func TestLogoutReturnToFromQuery(t *testing.T) {
+	a := newApp(t)
+	resp := newBrowser(t).postForm(a.server.URL+"/auth/logout?returnTo="+url.QueryEscape("/bye"), url.Values{})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/bye" {
+		t.Fatalf("got %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp = newBrowser(t).postForm(a.server.URL+"/auth/logout?returnTo="+url.QueryEscape("https://evil.example.com/"), url.Values{})
+	if resp.Header.Get("Location") != "/" {
+		t.Fatalf("offsite returnTo honoured: %s", resp.Header.Get("Location"))
 	}
 }

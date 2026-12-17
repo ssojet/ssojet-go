@@ -32,13 +32,13 @@ client, err := ssojet.NewClient(ctx, ssojet.Config{
 	Domain:       "acme.auth.ssojet.com",
 	ClientID:     os.Getenv("SSOJET_CLIENT_ID"),
 	ClientSecret: os.Getenv("SSOJET_CLIENT_SECRET"),
-	RedirectURL:  "https://app.example.com/auth/callback",
+	RedirectURL:  os.Getenv("SSOJET_REDIRECT_URI"), // e.g. https://app.example.com/auth/callback
 })
 if err != nil {
 	log.Fatal(err)
 }
 
-key, err := ssojethttp.DecodeKey(os.Getenv("SESSION_KEY")) // openssl rand -base64 32
+key, err := ssojethttp.DecodeKey(os.Getenv("SSOJET_SESSION_ENCRYPTION_KEY")) // openssl rand -base64 32
 if err != nil {
 	log.Fatal(err)
 }
@@ -55,8 +55,11 @@ mux.Handle("/dashboard", auth.RequireSession(http.HandlerFunc(func(w http.Respon
 })))
 ```
 
-- **Login**: link to `/auth/login?return_to=/dashboard`. `return_to` must be
-  a path on your site; anything else falls back to `/`.
+- **Login**: link to `/auth/login?returnTo=/dashboard`. `returnTo` must be
+  a path on your site; anything else falls back to `/`. The login route also
+  forwards `connection_id`, `connection`, `organization`, `login_hint` and
+  `prompt` to SSOJet (e.g. `/auth/login?connection=okta&login_hint=jane@example.com`);
+  any other query parameter is ignored.
 - **Logout** is a POST carrying the session's CSRF token:
 
   ```html
@@ -146,8 +149,8 @@ logoutURL, ok := client.LogoutURL("https://app.example.com/", tokens.IDToken)
 
 ```go
 mgmt, err := management.New(management.Config{
-	ClientID:     os.Getenv("SSOJET_M2M_CLIENT_ID"),
-	ClientSecret: os.Getenv("SSOJET_M2M_CLIENT_SECRET"),
+	ClientID:     os.Getenv("SSOJET_MANAGEMENT_CLIENT_ID"),
+	ClientSecret: os.Getenv("SSOJET_MANAGEMENT_CLIENT_SECRET"),
 })
 
 // One page.

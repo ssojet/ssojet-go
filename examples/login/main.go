@@ -3,8 +3,8 @@
 //
 //	export SSOJET_DOMAIN=acme.auth.ssojet.com
 //	export SSOJET_CLIENT_ID=... SSOJET_CLIENT_SECRET=...
-//	export SSOJET_REDIRECT_URL=http://localhost:3000/auth/callback
-//	export SESSION_KEY=$(openssl rand -base64 32)
+//	export SSOJET_REDIRECT_URI=http://localhost:3000/auth/callback
+//	export SSOJET_SESSION_ENCRYPTION_KEY=$(openssl rand -base64 32)
 //	go run ./examples/login
 package main
 
@@ -38,7 +38,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	redirectURL := mustEnv("SSOJET_REDIRECT_URL")
+	redirectURL := mustEnv("SSOJET_REDIRECT_URI")
 	client, err := ssojet.NewClient(ctx, ssojet.Config{
 		Domain:       mustEnv("SSOJET_DOMAIN"),
 		ClientID:     mustEnv("SSOJET_CLIENT_ID"),
@@ -48,7 +48,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	key, err := ssojethttp.DecodeKey(mustEnv("SESSION_KEY"))
+	key, err := ssojethttp.DecodeKey(mustEnv("SSOJET_SESSION_ENCRYPTION_KEY"))
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -73,7 +73,7 @@ type Config struct {
 	LogoutPath string
 
 	// DefaultReturnTo is where users land after login when no valid
-	// return_to was given. Default "/".
+	// returnTo was given. Default "/".
 	DefaultReturnTo string
 	// PostLogoutRedirectURL is where SSOJet sends users after logout, when
 	// it supports RP-initiated logout; it must be registered with SSOJet.
@@ -183,23 +183,36 @@ const (
 	purposeTx      = "ssojet-tx"
 )
 
-// Login starts a login and redirects to SSOJet. A "return_to" query
+// ForwardedLoginParams are the query parameters Login passes on to SSOJet's
+// authorization endpoint. Any other query parameter is ignored.
+var ForwardedLoginParams = []string{"connection_id", "connection", "organization", "login_hint", "prompt"}
+
+// Login starts a login and redirects to SSOJet. A "returnTo" query
 // parameter, when it is a same-origin path, is where the user lands after
-// the callback. opts are added to every authorization request.
+// the callback. The ForwardedLoginParams found in the query are passed on to
+// SSOJet; nothing else is. opts are added to every authorization request;
+// a forwarded query parameter of the same name takes precedence.
 func (h *Handler) Login(opts ...ssojet.AuthOption) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			methodNotAllowed(w, "GET, HEAD")
 			return
 		}
-		req, err := h.client.AuthCodeURL(opts...)
+		query := r.URL.Query()
+		all := append([]ssojet.AuthOption(nil), opts...)
+		for _, name := range ForwardedLoginParams {
+			if v := query.Get(name); v != "" {
+				all = append(all, ssojet.WithParam(name, v))
+			}
+		}
+		req, err := h.client.AuthCodeURL(all...)
 		if err != nil {
 			h.fail(w, r, err)
 			return
 		}
 		payload, _ := json.Marshal(txPayload{
 			Transaction: req.Transaction,
-			ReturnTo:    SafeReturnTo(r.URL.Query().Get("return_to"), h.cfg.DefaultReturnTo),
+			ReturnTo:    SafeReturnTo(query.Get("returnTo"), h.cfg.DefaultReturnTo),
 			Expires:     h.now().Add(TransactionTTL).Unix(),
 		})
 		sealed, err := h.sealer.seal(purposeTx, payload)
@@ -215,7 +228,7 @@ func (h *Handler) Login(opts ...ssojet.AuthOption) http.Handler {
 
 // Callback completes a login: it checks the transaction cookie and state,
 // exchanges the code, verifies the ID token, creates a new session and
-// redirects to the return_to path given at login.
+// redirects to the returnTo path given at login.
 func (h *Handler) Callback() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -272,7 +285,7 @@ func (h *Handler) Callback() http.Handler {
 // Logout ends the session. It accepts POST only, with the session's CSRF
 // token in the "csrf_token" form field or the X-CSRF-Token header, and
 // refuses cross-site requests. It then redirects to SSOJet's logout endpoint
-// when SSOJet offers one, otherwise to the "return_to" form value (a
+// when SSOJet offers one, otherwise to the "returnTo" form or query value (a
 // same-origin path) or DefaultReturnTo.
 func (h *Handler) Logout() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +319,7 @@ func (h *Handler) Logout() http.Handler {
 				return
 			}
 		}
-		http.Redirect(w, r, SafeReturnTo(r.PostFormValue("return_to"), h.cfg.DefaultReturnTo), http.StatusSeeOther)
+		http.Redirect(w, r, SafeReturnTo(r.FormValue("returnTo"), h.cfg.DefaultReturnTo), http.StatusSeeOther)
 	})
 }
 
@@ -351,7 +364,7 @@ func (h *Handler) RequireSession(next http.Handler) http.Handler {
 			noStore(w)
 			if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 				(strings.Contains(r.Header.Get("Accept"), "text/html") || r.Header.Get("Sec-Fetch-Mode") == "navigate") {
-				http.Redirect(w, r, h.cfg.LoginPath+"?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				http.Redirect(w, r, h.cfg.LoginPath+"?returnTo="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")

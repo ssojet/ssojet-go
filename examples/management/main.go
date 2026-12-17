@@ -1,7 +1,7 @@
 // Command management lists the users and tenants of an SSOJet environment
 // with the Management API.
 //
-//	export SSOJET_M2M_CLIENT_ID=... SSOJET_M2M_CLIENT_SECRET=...
+//	export SSOJET_MANAGEMENT_CLIENT_ID=... SSOJET_MANAGEMENT_CLIENT_SECRET=...
 //	go run ./examples/management
 package main
 
@@ -18,8 +18,8 @@ import (
 
 func main() {
 	client, err := management.New(management.Config{
-		ClientID:     os.Getenv("SSOJET_M2M_CLIENT_ID"),
-		ClientSecret: os.Getenv("SSOJET_M2M_CLIENT_SECRET"),
+		ClientID:     os.Getenv("SSOJET_MANAGEMENT_CLIENT_ID"),
+		ClientSecret: os.Getenv("SSOJET_MANAGEMENT_CLIENT_SECRET"),
 		Scope:        "read",
 	})
 	if err != nil {

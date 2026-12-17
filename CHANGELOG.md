@@ -17,7 +17,8 @@ All notable changes to this project are documented here. The format follows
   `LoadSession` / `RequireSession` middleware. AES-256-GCM encrypted cookie
   session (HttpOnly, Secure, SameSite=Lax, `__Host-` prefix by default),
   key rotation, POST-only logout with CSRF token and cross-site checks,
-  same-origin `return_to` only, a new session at every login, automatic
+  same-origin `returnTo` only, login forwards `connection_id`,
+  `connection`, `organization`, `login_hint` and `prompt` (nothing else), a new session at every login, automatic
   access token refresh.
 - `management`: Management API client. Users, tenants, members, member
   roles, invitations, roles, permissions, directories, admin portal,
