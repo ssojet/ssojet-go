@@ -1,0 +1,71 @@
+name: Release
+
+# Go modules have no registry upload: a v* tag is the release. On a tag this
+# checks it against ssojet.Version, runs the tests, then asks the Go module
+# proxy for the new version so it is cached and shows up on pkg.go.dev.
+# See RELEASING.md.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Verify and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag matches ssojet.Version in doc.go
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::Run this workflow from a v* tag, not a branch."
+            exit 1
+          fi
+          tag="${REF_NAME#v}"
+          pkg=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' doc.go)
+          echo "tag=$tag package=$pkg"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::Tag $REF_NAME does not match ssojet.Version $pkg"
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  proxy:
+    name: Warm the Go module proxy
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: go list the new version through proxy.golang.org
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          module=github.com/ssojet/ssojet-go
+          for attempt in 1 2 3 4 5; do
+            if GOPROXY=proxy.golang.org go list -m "$module@$REF_NAME"; then
+              exit 0
+            fi
+            echo "attempt $attempt failed; retrying"
+            sleep 30
+          done
+          exit 1
